@@ -464,46 +464,92 @@ body[data-look] footer { color: var(--fg); }
     fg.style.strokeDashoffset = CIRC * (1 - left / MODES[mode]);
     document.getElementById("count").innerHTML = "Sessions today: <b>" + getSessions() + "</b>";
   }
-  function beep() {
-    try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      [0, 0.25, 0.5].forEach(t => {
-        const o = ctx.createOscillator();
-        o.frequency.value = 880;
-        o.connect(ctx.destination);
-        o.start(ctx.currentTime + t);
-        o.stop(ctx.currentTime + t + 0.15);
-      });
-    } catch (e) {}
-  }
-  function setRunning(on) { document.body.classList.toggle("running", on); }
-  function tick() {
-    left--;
-    if (left <= 0) {
-      clearInterval(timer); timer = null; setRunning(false);
-      beep();
-      if (mode === "study") addSession();
-      document.getElementById("start").textContent = "Start";
-      setMode(mode === "study" ? "break" : "study");
-      return;
-    }
-    render();
-  }
-  function toggle() {
-    if (timer) {
-      clearInterval(timer); timer = null; setRunning(false);
-      document.getElementById("start").textContent = "Start";
-    } else {
-      timer = setInterval(tick, 1000); setRunning(true);
-      document.getElementById("start").textContent = "Pause";
-    }
-  }
-  function reset() {
-    clearInterval(timer); timer = null; setRunning(false);
-    left = MODES[mode];
-    document.getElementById("start").textContent = "Start";
-    render();
-  }
+
+
+ function beep() {
+try {
+unlockAudio();
+const ctx = actx;
+[0, 0.25, 0.5].forEach(t => {
+const o = ctx.createOscillator();
+o.frequency.value = 880;
+o.connect(ctx.destination);
+o.start(ctx.currentTime + t);
+o.stop(ctx.currentTime + t + 0.15);
+});
+} catch (e) {}
+}
+function setRunning(on) { document.body.classList.toggle("running", on); }
+let endTime = 0, wakeLock = null, actx = null;
+function unlockAudio() {
+try {
+actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+if (actx.state === "suspended") actx.resume();
+} catch (e) {}
+}
+async function getLock() {
+try { if ("wakeLock" in navigator && !wakeLock) {
+wakeLock = await navigator.wakeLock.request("screen");
+wakeLock.addEventListener("release", () => { wakeLock = null; });
+} } catch (e) {}
+}
+function releaseLock() { try { if (wakeLock) wakeLock.release(); } catch (e) {} wakeLock = null; }
+function notify(msg) {
+try { if (navigator.vibrate) navigator.vibrate([300, 150, 300]); } catch (e) {}
+try {
+if ("Notification" in window && Notification.permission === "granted") {
+if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+navigator.serviceWorker.ready.then(r => r.showNotification("Nover Study Timer", { body: msg, tag: "timer" }))
+.catch(() => new Notification("Nover Study Timer", { body: msg }));
+} else new Notification("Nover Study Timer", { body: msg });
+}
+} catch (e) {}
+}
+function tick() {
+left = Math.max(0, Math.ceil((endTime - Date.now()) / 1000));
+if (left <= 0) {
+clearInterval(timer); timer = null; endTime = 0; setRunning(false); releaseLock();
+beep();
+notify(mode === "study" ? "Focus done. Take a break." : "Break over. Back to work.");
+if (mode === "study") addSession();
+document.getElementById("start").textContent = "Start";
+setMode(mode === "study" ? "break" : "study");
+return;
+}
+render();
+}
+function toggle() {
+if (timer) {
+tick();
+if (!timer) return;
+clearInterval(timer); timer = null; endTime = 0; setRunning(false); releaseLock();
+document.getElementById("start").textContent = "Start";
+} else {
+unlockAudio();
+if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
+endTime = Date.now() + left * 1000;
+timer = setInterval(tick, 250); setRunning(true); getLock();
+document.getElementById("start").textContent = "Pause";
+}
+}
+document.addEventListener("visibilitychange", () => {
+if (document.visibilityState === "visible" && timer) { tick(); getLock(); }
+});
+function reset() {
+clearInterval(timer); timer = null; endTime = 0; setRunning(false); releaseLock();
+left = MODES[mode];
+document.getElementById("start").textContent = "Start";
+render();
+}
+
+
+
+
+
+
+
+
+ 
   function setMode(m) {
     mode = m;
     document.body.classList.toggle("break", m === "break");
